@@ -12,6 +12,7 @@ This fork fixes some issues and adds some features:
 - added support for text input
 - added `go_home()` method (does the same as pressing `PS` button)
 - fixed dependecies
+- probably breaks something else
 
 not thoroughly tested but basically works on my machine
 
