@@ -11,6 +11,7 @@ This fork fixes some issues and adds some features:
 - don't crash when sequence_event overflows
 - added support for text input
 - added `go_home()` method (does the same as pressing `PS` button)
+- fixed dependecies
 
 not thoroughly tested but basically works on my machine
 
