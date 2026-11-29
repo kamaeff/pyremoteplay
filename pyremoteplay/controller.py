@@ -27,7 +27,9 @@ class Controller:
         RELEASE = auto()
         TAP = auto()
 
-    MAX_EVENTS = 5
+    MAX_EVENTS = 16
+    EVENT_SEND_REPETITIONS = 3
+    EVENT_SEND_REPETITION_INTERVAL = 0.010
     STATE_INTERVAL_MAX_MS = 0.200
     STATE_INTERVAL_MIN_MS = 0.100
 
@@ -143,14 +145,21 @@ class Controller:
         )
         self._sequence_state += 1
 
+    async def _send_event_coro(self, data):
+        for i in range(Controller.EVENT_SEND_REPETITIONS):
+            if i != 0:
+                await asyncio.sleep(Controller.EVENT_SEND_REPETITION_INTERVAL)
+            self._session.stream.send_feedback(FeedbackHeader.Type.EVENT, self._sequence_event, data=data)
+
+
     def _send_event(self):
         """Send controller button event."""
+        if self._sequence_event > 65535:
+            self._sequence_event = 0
         data = b"".join(self._event_buf)
         if not data:
             return
-        self._session.stream.send_feedback(
-            FeedbackHeader.Type.EVENT, self._sequence_event, data=data
-        )
+        self.session.loop.create_task(self._send_event_coro(data))
         self._sequence_event += 1
 
     def _add_event_buffer(self, event: FeedbackEvent):

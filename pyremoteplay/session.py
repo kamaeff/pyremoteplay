@@ -9,7 +9,7 @@ from base64 import b64decode, b64encode
 from concurrent.futures import ThreadPoolExecutor
 from enum import IntEnum, auto
 from functools import partial
-from struct import pack_into
+from struct import pack, pack_into
 
 import requests
 from Cryptodome.Random import get_random_bytes
@@ -205,6 +205,8 @@ class Session:
         HEARTBEAT_REQUEST = 0xFE
         HEARTBEAT_RESPONSE = 0x1FE
         STANDBY = 0x50
+        GO_HOME = 0x14
+        KEYBOARD_ENABLE = 0x0D
         KEYBOARD_ENABLE_TOGGLE = 0x20
         KEYBOARD_OPEN = 0x21
         KEYBOARD_CLOSE_REMOTE = 0x22
@@ -304,6 +306,9 @@ class Session:
         self._transport = None
         self._tasks = []
         self._thread_executor = ThreadPoolExecutor()
+
+        self._keyboard_enabled = False
+        self._keyboard_text_change_received = None
 
         self._ready_event = None
         self._stop_event = None
@@ -469,6 +474,10 @@ class Session:
         except ValueError:
             _LOGGER.debug("Session RECV unknown Message Type: %s", data[5])
             return
+        if msg_type == Session.MessageType.KEYBOARD_TEXT_CHANGE_RES:
+            # here we don't check for the response contents
+            # probably we should
+            self._keyboard_text_change_received = True
         if msg_type == Session.MessageType.HEARTBEAT_REQUEST:
             self._hb_last = time.time()
             self._send_hb_response()
@@ -496,15 +505,13 @@ class Session:
     def _build_msg(self, msg_type: int, payload=b"") -> bytes:
         """Return Message."""
         payload_size = len(payload)
-        self._cipher.encrypt(payload)
+        payload = self._cipher.encrypt(payload)
         buf = bytearray(Session.HEADER_LENGTH + payload_size)
         pack_into(f"!IHxx{payload_size}s", buf, 0, payload_size, msg_type, payload)
         return bytes(buf)
 
     def _send_hb_response(self):
-        msg = self._build_msg(
-            Session.MessageType.HEARTBEAT_RESPONSE, HEARTBEAT_RESPONSE
-        )
+        msg = self._build_msg(Session.MessageType.HEARTBEAT_RESPONSE)
         self._send(msg)
 
     def _send_hb_request(self):
@@ -583,6 +590,64 @@ class Session:
         return await self.loop.run_in_executor(
             self._thread_executor, partial(func, *args, **kwargs)
         )
+
+    def enable_keyboard(self):
+        # chiaki-ng-core source tells KEYBOARD_ENABLE should have a payload
+        # but for me on ps4 10.01 it doesn't work with payload
+        if self._keyboard_enabled:
+            return
+        msg = self._build_msg(Session.MessageType.KEYBOARD_ENABLE)
+        self._send(msg)
+        msg = self._build_msg(Session.MessageType.KEYBOARD_ENABLE_TOGGLE, b'\x01')
+        self._send(msg)
+        self._keyboard_enabled = True
+
+
+    def _send_text_common(self, text: str):
+        if not self.is_ready:
+            raise RemotePlayError("Session is not ready")
+        text_bytes = text.encode('utf-8', 'replace')
+        text_size = len(text_bytes)
+        payload = pack(f'!II24xI{text_size}s', 1, text_size, text_size, text_bytes)
+        msg = self._build_msg(Session.MessageType.KEYBOARD_TEXT_CHANGE_REQ, payload)
+        self._keyboard_text_change_received = False
+        self._send(msg)
+
+
+    def send_text(self, text: str, timeout=3):
+        """Send text to the input box when on-screen keyboard is on."""
+        self._send_text_common(text)
+        if timeout is None:
+            return True
+        start = time.time()
+        while not self._keyboard_text_change_received and time.time() - start < timeout:
+            time.sleep(0.01)
+        return bool(self._keyboard_text_change_received)
+
+    async def async_send_text(self, text: str, timeout=3):
+        """Asynchronously send text to the input box when on-screen keyboard is on.
+        Attention! Don't run multiple instances with timeouts in parallel!"""
+        self._send_text_common(text)
+        if timeout is None:
+            return True
+        start = time.time()
+        while not self._keyboard_text_change_received and time.time() - start < timeout:
+            await asyncio.sleep(0.01)
+        return bool(self._keyboard_text_change_received)
+
+    def submit_text(self):
+        if not self.is_ready:
+            raise RemotePlayError("Session is not ready")
+        self._send(
+            self._build_msg(Session.MessageType.KEYBOARD_CLOSE_REQ, bytes(4))
+        )
+
+    def go_home(self):
+        msg = self._build_msg(
+            Session.MessageType.GO_HOME,
+            b'\x00\xff' + b'\x00' * 14
+        )
+        self._send(msg)
 
     def _send_standby(self):
         if not self.is_ready:
@@ -711,7 +776,7 @@ class Session:
         :param timeout: Timeout in seconds.
         """
         start = time.time()
-        while time.time() - start > timeout and not self.is_ready:
+        while time.time() - start < timeout and not self.is_ready:
             if self.is_stopped:
                 return False
             time.sleep(0.01)

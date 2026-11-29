@@ -387,6 +387,8 @@ class SessionCipher:
 
     def encrypt(self, msg: bytes, counter=None) -> bytes:
         """Return Encrypted Message."""
+        if not msg:
+            return msg
         if counter is not None:
             _enc_cipher = get_cipher(self._host_type, self._key, self._nonce, counter)
             enc = _enc_cipher.encrypt(msg)

@@ -300,6 +300,24 @@ class RPDevice:
                 self.session.stop()
         self._session = None
 
+    def go_home(self):
+        self.session.go_home()
+
+    def send_text(self, text: str, submit=True, timeout=3):
+        self.session.enable_keyboard()
+        result = self.session.send_text(text, timeout=timeout)
+        if submit:
+            self.session.submit_text()
+        return result
+
+    async def async_send_text(self, text: str, submit=True, timeout=2):
+        self.session.enable_keyboard()
+        result = await self.session.async_send_text(text, timeout=timeout)
+        if submit:
+            self.session.submit_text()
+        return result
+
+
     async def standby(self, user="", profiles: Profiles = None) -> bool:
         """Place Device in standby. Return True if successful.
 

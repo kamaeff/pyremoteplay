@@ -1,3 +1,19 @@
+# About the fork
+
+I needed something to control my PS4 10.01 programmatically.  
+pyremoteplay seemed like good fit.
+
+This fork fixes some issues and adds some features:
+- support for local accounts
+- fixed control messages payload encryption
+- fixed wait_for_session (sync)
+- correct gamepad buttons reporting (repeating same event multiple times for reliability over UDP)
+- don't crash when sequence_event overflows
+- added support for text input
+- added `go_home()` method (does the same as pressing `PS` button)
+
+not thoroughly tested but basically works on my machine
+
 # pyremoteplay #
 [![PyPi](https://img.shields.io/pypi/v/pyremoteplay.svg)](https://pypi.org/project/pyremoteplay/)
 [![Build Status](https://github.com/ktnrg45/pyremoteplay/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/ktnrg45/pyremoteplay/actions/?query=workflow%3Abuild)

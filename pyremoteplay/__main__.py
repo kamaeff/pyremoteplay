@@ -2,6 +2,8 @@
 
 import argparse
 import asyncio
+import base64
+import binascii
 import curses
 import logging
 import sys
@@ -9,14 +11,16 @@ import threading
 from collections import OrderedDict
 import socket
 import atexit
+from string import hexdigits
 
 from .ddp import search
 from .oauth import prompt as oauth_prompt
-from .profile import Profiles, format_user_account
+from .profile import Profiles, UserProfile, format_user_account
 from .device import RPDevice
 from .__version__ import VERSION
 
-NEW_PROFILE = "New Profile"
+NEW_PROFILE_PSN = "New Profile (PSN)"
+NEW_PROFILE_LOCAL = "New Profile (Local)"
 CANCEL = "Cancel"
 # RESOLUTIONS = ["360p", "540p", "720p", "1080p"]
 # FPS_CHOICES = ["high", "low", "60", "30"]
@@ -99,17 +103,18 @@ def show_devices():
 
 def select_profile(profiles: Profiles, use_single: bool, get_new: bool) -> str:
     """Return profile name."""
-    name = NEW_PROFILE
+    name = NEW_PROFILE_PSN
     names = profiles.usernames
-    if names == 1 and use_single:
+    if len(names) == 1 and use_single:
         name = names[0]
         return name
     print("\nFound Profiles")
     if get_new:
-        names.append(NEW_PROFILE)
+        names.append(NEW_PROFILE_PSN)
+        names.append(NEW_PROFILE_LOCAL)
     names.append(CANCEL)
     prompt = ""
-    for _index, item in enumerate(names):
+    for _index, item in enumerate(names, 1):
         prompt = f"{prompt}{_index}: {item}\n"
     while True:
         try:
@@ -118,7 +123,7 @@ def select_profile(profiles: Profiles, use_single: bool, get_new: bool) -> str:
             print("")
             sys.exit()
         try:
-            name = names[index]
+            name = names[index - 1]
         except IndexError:
             print("Invalid Selection")
             continue
@@ -127,6 +132,71 @@ def select_profile(profiles: Profiles, use_single: bool, get_new: bool) -> str:
         break
     print("")
     return name
+
+
+def create_local_profile():
+    """Create profile for local account (No PSN needed)."""
+    while True:
+        reply = input("Enter user id (hexadecimal, base64 or decimal): ").strip(' "\'')
+        if not reply:
+            continue
+
+        if (
+            len(reply) == 16 and set(reply).issubset(hexdigits)
+            or
+            len(reply) == 18 and reply.startswith(('0x', '0X')) and set(reply[2:]).issubset(hexdigits)
+        ):
+            print('Detected hex')
+            user_id = int(reply, 16).to_bytes(8, 'little')
+            break
+
+        try:
+            user_id = base64.b64decode(reply, validate=True)
+            print('Detected base64')
+            break
+        except binascii.Error:
+            pass
+
+        if reply.isnumeric():
+            user_id = int(reply)
+            if user_id >= 0xff ** 8:
+                continue
+            print('Detected decimal')
+            user_id = user_id.to_bytes(8, 'little')
+            break
+
+    user_id = base64.b64encode(user_id).decode()
+
+    username = ''
+    while not username:
+        username = input('Enter user name: ').strip()
+
+    user = UserProfile(username, {'id': user_id, 'hosts': {}})
+    profiles = RPDevice.get_profiles()
+    profiles.update_user(user)
+    profiles.save()
+    return user.name
+
+
+def create_remote_profile():
+    """Create profile for PSN account."""
+    try:
+        account_data = oauth_prompt()
+    except (KeyboardInterrupt, EOFError):
+        print()
+        sys.exit()
+    print()
+    if not account_data:
+        print("Could not get PSN account data")
+        sys.exit()
+    user_profile = format_user_account(account_data)
+    if user_profile is None:
+        print("Error: Could not get user profile.")
+        sys.exit()
+    profiles = RPDevice.get_profiles()
+    profiles.update_user(user_profile)
+    profiles.save()
+    return user_profile.name
 
 
 def register_profile(device: RPDevice):
@@ -140,26 +210,14 @@ def register_profile(device: RPDevice):
         return
 
     profiles = RPDevice.get_profiles()
-    if profiles:
-        user = select_profile(profiles, False, True)
-    if user == NEW_PROFILE or not profiles:
-        try:
-            account_data = oauth_prompt()
-        except (KeyboardInterrupt, EOFError):
-            print("")
-            sys.exit()
-        print("")
-        if not account_data:
-            print("Could not get PSN account data")
-            sys.exit()
-        user_profile = format_user_account(account_data)
-        if user_profile is None:
-            print("Error: Could not get user profile.")
-            sys.exit()
-        profiles.update_user(user_profile)
-        profiles.save()
-        user = user_profile.name
+    user = select_profile(profiles, False, True)
+
+    if user == NEW_PROFILE_PSN:
+        user = create_remote_profile()
         print(f"PSN User: {user} added.\n\n")
+    elif user == NEW_PROFILE_LOCAL:
+        user = create_local_profile()
+        print(f"Local User: {user} added.\n\n")
     link_profile(device, user)
 
 
@@ -195,6 +253,7 @@ def link_profile(device: RPDevice, user: str):
     if not regist_profile:
         print("Error: Registering with host.")
         sys.exit()
+    print(f"Successfully registered profile {user} on host {device.host}.")
 
 
 def cli(device: RPDevice, test: bool = False):
