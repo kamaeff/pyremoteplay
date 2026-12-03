@@ -211,7 +211,11 @@ class RPDevice:
         if old_status != data:
             _LOGGER.debug("Status: %s", self.status)
             title_id = self.status.get("running-app-titleid")
-            if title_id and asyncio.get_event_loop().is_running:
+            try:
+                loop = asyncio.get_event_loop()
+            except RuntimeError:
+                loop = self.session and self.session.loop
+            if title_id and loop and loop.is_running:
                 asyncio.ensure_future(self._get_media_info(title_id))
             else:
                 self._media_info = None
